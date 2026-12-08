@@ -13,7 +13,7 @@ button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;
 input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
 #msg{color:#fb5;min-height:1.2em}
 </style></head><body>
-<h2>Motorleds <small>v5</small></h2>
+<h2>Motorleds <small>v6</small></h2>
 <section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
 <label class="row"><input type="checkbox" id="any"> Toon alle bluetooth-apparaten</label>
 <div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
@@ -33,9 +33,13 @@ input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;b
 <div class="row"><select id="style" class="grow"><option value="fade">Vloeiend</option><option value="jump">Wisselen</option><option value="breathe">Ademen</option><option value="blink">Knipperen</option></select></div>
 <label>Tempo<input type="range" id="tempo" min="1" max="100" value="40"></label>
 <div class="row"><button id="play" class="grow">▶ Afspelen</button><button id="stop" class="grow">■ Stop</button></div>
+<h3>Looplicht (alleen LEDDMX)</h3>
+<small>Gebruikt de kleuren hierboven en loopt op de strip zelf.</small>
+<div class="row"><select id="cmode" class="grow"><option value="0">Stijl GD</option><option value="1">Stijl FD</option><option value="2">Stijl FW</option><option value="3">Stijl FS</option><option value="5">Stijl PU</option><option value="6">Stijl FL</option><option value="7">Stijl HO</option></select>
+<select id="cdir"><option value="0">Vooruit</option><option value="1">Achteruit</option></select><button id="chase">▶ Start</button></div>
 <div class="row"><input type="text" id="fname" class="grow" placeholder="Naam van effect"><button id="fsave">Bewaren</button></div>
 <div id="mine"></div>
-<small>Eigen effecten worden door je telefoon aangestuurd: houd Bluefy open en je scherm aan.</small></section>
+<small>Eigen effecten (niet het looplicht) worden door je telefoon aangestuurd: houd Bluefy open en je scherm aan.</small></section>
 <section><div class="row"><input type="text" id="sname" class="grow" placeholder="Naam van scène"><button id="save">Opslaan</button></div><div id="scenes"></div></section>
 <script>
 "use strict";
@@ -73,6 +77,10 @@ const ORDERS = ["rgb","grb","brg","rbg","gbr","bgr"];
 
 function frames(s, key, v) {
   const p = PROTO[s.type];
+  if (key === "chase") return v.cols.map((h,i) => {
+    const c = rgb(h), m = {r:c[0], g:c[1], b:c[2]};
+    return [0x7b, i+1, 0x0e, 0xfd, ...[...s.order].map(x => m[x]), v.cols.length, 0xbf];
+  }).concat([lf(0xff,0x13,v.mode,0xff,0xff,0xff,0xff), lf(0xff,0x0d,v.dir,0xff,0xff,0xff,0xff)]);
   if (key !== "color" && key !== "frame") return p[key](v);
   const c = rgb(v), m = {r:c[0], g:c[1], b:c[2]};
   const out = p.color(...[...s.order].map(x => m[x]), s.state.bright ?? +$("bright").value);
@@ -80,6 +88,7 @@ function frames(s, key, v) {
 }
 // per strip een wachtrij; bij schuiven telt alleen de laatste waarde
 function send(s, key, v) {
+  if (["color","effect","chase"].includes(key)) ["color","effect","chase"].forEach(k => delete s.state[k]);
   if (key !== "frame") s.state[key] = v;
   s.pending.delete(key); s.pending.set(key, v);
   if (s.busy) return;
@@ -157,9 +166,14 @@ function renderScenes() {
           const st = scenes[n][s.dev.id]; if (!st) return; hit++;
           // helderheid eerst, daarna effect of kleur
           s.state = {};
-          ["power","bright","effect","speed","color"].forEach(k => { if (k in st) send(s, k, st[k]); });
+          ["power","bright","effect","speed","color","chase"].forEach(k => { if (k in st) send(s, k, st[k]); });
         });
         say(hit ? "" : "Deze scène hoort niet bij de verbonden strips.");
+        const own = scenes[n]._own;
+        if (own && hit) {
+          strips.forEach(s => s.on = own.ids.includes(s.dev.id)); render();
+          cols = [...own.cols]; $("style").value = own.style; $("tempo").value = own.tempo; renderCols(); play();
+        }
       }}),
       el("button", {textContent:"✕", onclick:() => { delete scenes[n]; store.set("scenes", scenes); renderScenes(); }}));
     return row;
@@ -169,6 +183,7 @@ $("save").onclick = () => {
   const n = $("sname").value.trim(), list = selected().filter(s => Object.keys(s.state).length);
   if (!n || !list.length) return say("Geef een naam en stel eerst iets in.");
   scenes[n] = Object.fromEntries(list.map(s => [s.dev.id, {...s.state}]));
+  if (timer) scenes[n]._own = {cols:[...cols], style:$("style").value, tempo:+$("tempo").value, ids:list.map(s => s.dev.id)};
   store.set("scenes", scenes); $("sname").value = ""; renderScenes(); say("Opgeslagen.");
 };
 // kleur en effect sluiten elkaar uit: de laatste keuze telt
@@ -240,6 +255,12 @@ function play() {
   tick();
 }
 $("play").onclick = play;
+$("chase").onclick = () => {
+  stop();
+  const list = selected().filter(s => s.type === "dmx");
+  if (!list.length) return say("Vink eerst een LEDDMX-strip aan.");
+  say(""); list.forEach(s => send(s, "chase", {cols:[...cols], mode:+$("cmode").value, dir:+$("cdir").value}));
+};
 $("stop").onclick = stop;
 function renderMine() {
   $("mine").replaceChildren(...Object.keys(mine).map(n => {
