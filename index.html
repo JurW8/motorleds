@@ -3,6 +3,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Motorleds</title>
 <style>
+#fxlist{max-height:260px;overflow:auto;margin:8px 0}#fxlist button{display:block;width:100%;text-align:left;margin:4px 0}h3{margin:0 0 8px}
+#mycolors input{flex:1;min-width:44px;height:44px}
 body{margin:0;padding:12px;background:#111;color:#eee;font:16px system-ui;max-width:520px;margin-inline:auto}
 section{background:#1d1d1f;border-radius:12px;padding:12px;margin-bottom:10px}
 button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;border-radius:8px;padding:10px}
@@ -11,7 +13,7 @@ button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;
 input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
 #msg{color:#fb5;min-height:1.2em}
 </style></head><body>
-<h2>Motorleds <small>v4</small></h2>
+<h2>Motorleds <small>v5</small></h2>
 <section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
 <label class="row"><input type="checkbox" id="any"> Toon alle bluetooth-apparaten</label>
 <div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
@@ -20,9 +22,20 @@ input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;b
 <div class="row" id="swatches"></div>
 <div class="row"><button id="solid" class="grow">Vaste kleur</button></div>
 <label>Helderheid<input type="range" id="bright" min="1" max="100" value="60"></label></section>
-<section><div class="row">Effect nr. <input type="text" inputmode="numeric" id="effect" value="1" size="4"><button id="prev">‹</button><button id="next">›</button><button id="go">Start</button></div>
-<label>Snelheid<input type="range" id="speed" min="1" max="100" value="50"></label>
-<small>LEDDMX: 1–210. SP611E: nummers uit BanlanX. Hetzelfde nummer is niet hetzelfde effect.</small></section>
+<section><h3>Effecten</h3>
+<div class="row"><button id="tabdmx" class="grow">LEDDMX</button><button id="tabsp" class="grow">SP611E</button></div>
+<input type="text" id="search" placeholder="Zoek: meteor, rainbow, fire…" style="width:100%;box-sizing:border-box">
+<div id="fxlist"></div>
+<label>Snelheid<input type="range" id="speed" min="1" max="100" value="50"></label></section>
+<section><h3>Eigen effect</h3>
+<div class="row" id="mycolors"></div>
+<div class="row"><button id="addc" class="grow">+ kleur</button><button id="delc" class="grow">− kleur</button></div>
+<div class="row"><select id="style" class="grow"><option value="fade">Vloeiend</option><option value="jump">Wisselen</option><option value="breathe">Ademen</option><option value="blink">Knipperen</option></select></div>
+<label>Tempo<input type="range" id="tempo" min="1" max="100" value="40"></label>
+<div class="row"><button id="play" class="grow">▶ Afspelen</button><button id="stop" class="grow">■ Stop</button></div>
+<div class="row"><input type="text" id="fname" class="grow" placeholder="Naam van effect"><button id="fsave">Bewaren</button></div>
+<div id="mine"></div>
+<small>Eigen effecten worden door je telefoon aangestuurd: houd Bluefy open en je scherm aan.</small></section>
 <section><div class="row"><input type="text" id="sname" class="grow" placeholder="Naam van scène"><button id="save">Opslaan</button></div><div id="scenes"></div></section>
 <script>
 "use strict";
@@ -60,13 +73,14 @@ const ORDERS = ["rgb","grb","brg","rbg","gbr","bgr"];
 
 function frames(s, key, v) {
   const p = PROTO[s.type];
-  if (key !== "color") return p[key](v);
+  if (key !== "color" && key !== "frame") return p[key](v);
   const c = rgb(v), m = {r:c[0], g:c[1], b:c[2]};
-  return p.color(...[...s.order].map(x => m[x]), s.state.bright ?? +$("bright").value);
+  const out = p.color(...[...s.order].map(x => m[x]), s.state.bright ?? +$("bright").value);
+  return key === "frame" ? out.slice(-1) : out;
 }
 // per strip een wachtrij; bij schuiven telt alleen de laatste waarde
 function send(s, key, v) {
-  s.state[key] = v;
+  if (key !== "frame") s.state[key] = v;
   s.pending.delete(key); s.pending.set(key, v);
   if (s.busy) return;
   s.busy = true;
@@ -138,7 +152,7 @@ function renderScenes() {
     const row = el("div", {className:"row"});
     row.append(
       el("button", {className:"grow", textContent:n, onclick:() => {
-        let hit = 0;
+        let hit = 0; stop();
         strips.forEach(s => {
           const st = scenes[n][s.dev.id]; if (!st) return; hit++;
           // helderheid eerst, daarna effect of kleur
@@ -158,11 +172,10 @@ $("save").onclick = () => {
   store.set("scenes", scenes); $("sname").value = ""; renderScenes(); say("Opgeslagen.");
 };
 // kleur en effect sluiten elkaar uit: de laatste keuze telt
-const solid = () => { selected().forEach(s => delete s.state.effect); apply("color", $("color").value); };
-const effect = () => { selected().forEach(s => delete s.state.color); apply("effect", clamp(+$("effect").value,1,255)); };
+const solid = () => { stop(); selected().forEach(s => delete s.state.effect); apply("color", $("color").value); };
 $("all").onclick = () => { strips.forEach(s => s.on = true); render(); };
 $("on").onclick = () => apply("power", true);
-$("off").onclick = () => apply("power", false);
+$("off").onclick = () => { stop(); apply("power", false); };
 $("color").oninput = solid;
 $("solid").onclick = solid;
 $("swatches").append(...["#ff0000","#ff7a00","#00ff00","#0000ff","#ff00ff","#ffffff"].map(c => {
@@ -172,8 +185,79 @@ $("swatches").append(...["#ff0000","#ff7a00","#00ff00","#0000ff","#ff00ff","#fff
 }));
 $("bright").oninput = e => apply("bright", +e.target.value);
 $("speed").oninput = e => apply("speed", +e.target.value);
-$("go").onclick = effect;
-$("prev").onclick = () => { $("effect").value = clamp(+$("effect").value-1,1,255); effect(); };
-$("next").onclick = () => { $("effect").value = clamp(+$("effect").value+1,1,255); effect(); };
+const FX = { dmx: [[1, "Forward Dreaming"], [2, "Backward Dreaming"], [3, "Forward 7 Colors"], [4, "Backward 7 Colors"], [5, "Forward RD/GN/BU"], [6, "Backward RD/GN/BU"], [7, "Forward YE/CN/VT"], [8, "Backward YE/CN/VT"], [9, "Forward 6 Colors RD"], [10, "Backward 6 Colors RD"], [11, "Forward 6 Colors GN"], [12, "Backward 6 Colors GN"], [13, "Forward 6 Colors BU"], [14, "Backward 6 Colors BU"], [15, "Forward 6 Colors CN"], [16, "Backward 6 Colors CN"], [17, "Forward 6 Colors YE"], [18, "Backward 6 Colors YE"], [19, "Forward 6 Colors VT"], [20, "Backward 6 Colors VT"], [21, "Forward 6 Colors WH"], [22, "Backward 6 Colors WH"], [23, "Forward Trailing 7 Colors"], [24, "Backward Trailing 7 Colors"], [25, "Forward Trailing RD"], [26, "Backward Trailing RD"], [27, "Forward Trailing GN"], [28, "Backward Trailing GN"], [29, "Forward Trailing BU"], [30, "Backward Trailing BU"], [31, "Forward Trailing YE"], [32, "Backward Trailing YE"], [33, "Forward Trailing CN"], [34, "Backward Trailing CN"], [35, "Forward Trailing VT"], [36, "Backward Trailing VT"], [37, "Forward Trailing WH"], [38, "Backward Trailing WH"], [39, "Forward Streaming 7 Colors"], [40, "Backward Streaming 7 Colors"], [41, "Forward Streaming RD/GN/BU"], [42, "Backward Streaming RD/GN/BU"], [43, "Forward Streaming YE/CN/VT"], [44, "Backward Streaming YE/CN/VT"], [45, "Forward Streaming RD/GN"], [46, "Backward Streaming RD/GN"], [47, "Forward Streaming GN/BU"], [48, "Backward Streaming GN/BU"], [49, "Forward Streaming YE/BU"], [50, "Backward Streaming YE/BU"], [51, "Forward Streaming YE/CN"], [52, "Backward Streaming YE/CN"], [53, "Forward Streaming CN/VT"], [54, "Backward Streaming CN/VT"], [55, "Forward Streaming BK/WH"], [56, "Backward Streaming BK/WH"], [57, "Open Curtain 7 Colors"], [58, "Close Curtain 7 Colors"], [59, "Open Curtain RD/GN/BU"], [60, "Close Curtain RD/GN/BU"], [61, "Open Curtain YE/CN/VT"], [62, "Close Curtain YE/CN/VT"], [63, "Forward Follow Spot 7 Colors"], [64, "Backward Follow Spot 7 Colors"], [65, "Forward Follow Spot RD/GN/BU"], [66, "Backward Follow Spot RD/GN/BU"], [67, "Forward Follow Spot YE/CN/VT"], [68, "Backward Follow Spot YE/CN/VT"], [69, "Forward Flutter 7 Colors"], [70, "Backward Flutter 7 Colors"], [71, "Forward Flutter RD/GN/BU"], [72, "Backward Flutter RD/GN/BU"], [73, "Forward Flutter YE/CN/VT"], [74, "Backward Flutter YE/CN/VT"], [75, "Hop 7 Colors"], [76, "Hop RD/GN/BU"], [77, "Hop RD/GN/BU"], [78, "Strobe 7 Colors"], [79, "Strobe RD/GN/BU"], [80, "Strobe YE/CN/VT"], [81, "Gradual 7 Colors"], [82, "Gradual RD/E"], [83, "Gradual RD/VT"], [84, "Gradual GN/CN"], [85, "Gradual GN/YE"], [86, "Gradual BU/VT"], [87, "Close Curtain RD"], [88, "Close Curtain GN"], [89, "Close Curtain BU"], [90, "Close Curtain YE "], [91, "Close Curtain CN"], [92, "Close Curtain VT"], [93, "Close Curtain WH"], [94, "Open Curtain RD"], [95, "Open Curtain GN"], [96, "Open Curtain BU"], [97, "Open Curtain YE"], [98, "Open Curtain CN"], [99, "Open Curtain VT"], [100, "Open Curtain WH"], [101, "Horse Race RD"], [102, "Horse Race GN"], [103, "Horse Race BU"], [104, "Horse Race YE"], [105, "Horse Race CN"], [106, "Horse Race VT"], [107, "Horse Race WH"], [108, "Forward Run RD"], [109, "Backward Run RD"], [110, "Forward Run GN"], [111, "Backward Run GN"], [112, "Forward Run BU"], [113, "Backward Run BU"], [114, "Forward Run YE"], [115, "Backward Run YE"], [116, "Forward Run CN"], [117, "Backward Run CN"], [118, "Forward Run VT"], [119, "Backward Run VT"], [120, "Forward Run WH"], [121, "Backward Run WH"], [122, "Forward Run 7 Colors"], [123, "Backward Run 7 Colors"], [124, "Forward Run RD/GN/BU"], [125, "Backward Run RD/GN/BU"], [126, "Forward Run YE/CN/VT"], [127, "Backward Run YE/CN/VT"], [128, "Forward Run BU/YE/VT"], [129, "Forward Run GN/BU/YE"], [130, "Backward Run BU/YE/VT"], [131, "Forward Run RD/ON/WH"], [132, "Backward Run RD/ON/WH"], [133, "Forward Run GN ON RD"], [134, "Backward Run GN ON RD"], [135, "Forward Run BU ON GN"], [136, "Backward Run BU ON GN"], [137, "Forward Run YE ON BU"], [138, "Backward Run YE ON BU"], [139, "Forward Run CN ON YE"], [140, "Backward Run CN ON YE"], [141, "Forward Run VT ON CN"], [142, "Backward Run VT ON CN"], [143, "Forward Run WH ON VT"], [144, "Backward Run WH ON VT"], [145, "Forward Run WH ON RD"], [146, "Backward Run WH ON RD"], [147, "Forward Run 7 COLOR ON RD"], [148, "Backward Run 7 COLOR ON RD"], [149, "Forward Run 7 COLOR ON GN"], [150, "Backward Run 7 COLOR ON GN"], [151, "Forward Run 7 COLOR ON BU"], [152, "Backward Run 7 COLOR ON BU"], [153, "Forward Run 7 COLOR ON YE"], [154, "Backward Run 7 COLOR ON YE"], [155, "Forward Run 7 COLOR ON CN"], [156, "Backward Run 7 COLOR ON CN"], [157, "Forward Run 7 COLOR ON VT"], [158, "Backward Run 7 COLOR ON VT"], [159, "Forward Run 7 COLOR ON WH"], [160, "Backward Run 7 COLOR ON WH"], [161, "Forward Flow WH RD WH"], [162, "Backward Flow WH RD WH"], [163, "Forward Flow WH GN WH"], [164, "Backward Flow WH GN WH"], [165, "Forward Flow WH BU WH"], [166, "Backward Flow WH BU WH"], [167, "Forward Flow WH YE WH"], [168, "Backward Flow WH YE WH"], [169, "Forward Flow WH CN WH"], [170, "Backward Flow WH CN WH"], [171, "Forward Flow WH VT WH"], [172, "Backward Flow WH VT WH"], [173, "Forward Flow RD WH RD"], [174, "Backward Flow RD WH RD"], [175, "Forward Flow GN WH GN"], [176, "Backward Flow GN WH GN"], [177, "Forward Flow BU WH BU"], [178, "Backward Flow BU WH BU"], [179, "Forward Flow YE WH YE"], [180, "Backward Flow YE WH YE"], [181, "Forward Flow CN WH CN"], [182, "Backward Flow CN WH CN"], [183, "Forward Flow VT WH VT"], [184, "Backward Flow VT WH VT"], [185, "Forward Run GN ON BU"], [186, "Backward Run GN ON BU"], [187, "Forward Run GN ON RD"], [188, "Backward Run GN ON RD"], [189, "Forward Run RD ON BU"], [190, "Backward Run RD ON BU"], [191, "Forward Run CN ON YE"], [192, "Backward Run CN ON YE"], [193, "Forward Run YE ON VT"], [194, "Backward Run YE ON VT"], [195, "Forward Run WH ON YE"], [196, "Backward Run WH ON YE"], [197, "Forward Run YE ON WH"], [198, "Backward Run YE ON WH"], [199, "Forward Swab 7 COLORS"], [200, "Backward Swab 7 COLORS"], [201, "Forward Swab RD GN BU"], [202, "Backward Swab RD GN BU"], [203, "Forward Swab YE CN VT"], [204, "Backward Swab YE CN VT"], [205, "Open Curtain Swab 7 COLORS"], [206, "Close Curtain Swab 7 COLORS"], [207, "Open Curtain Swab R G B "], [208, "Close Curtain Swab R G B "], [209, "Open Curtain Swab Y C P"], [210, "Close Curtain Swab Y C P"]],
+  sp: [[1, "Rainbow"], [2, "Rainbow Metor"], [3, "Rainbow Stars"], [4, "Rainbow Spin"], [5, "Red/Yellow Fire"], [6, "Red/Purple Fire"], [7, "Green/Yellow Fire"], [8, "Green/Cyan Fire"], [9, "Blue/Purple Fire"], [10, "Blue/Cyan Fire"], [11, "Red Comet"], [12, "Green Comet"], [13, "Blue Comet"], [14, "Yellow Comet"], [15, "Cyan Comet"], [16, "Purple Comet"], [17, "White Comet"], [18, "Red Meteor"], [19, "Green Meteor"], [20, "Blue Meteor"], [21, "Yellow Meteor"], [22, "Cyan Meteor"], [23, "Purple Meteor"], [24, "White Meteor"], [25, "Red/Green Gradual Snake"], [26, "Red/Blue Gradual Snake"], [27, "Red/Yellow Gradual Snake"], [28, "Red/Cyan Gradual Snake"], [29, "Red/Purple Gradual Snake"], [30, "Red/White Gradual Snake"], [31, "Green/Blue Gradual Snake"], [32, "Green/Yellow Gradual Snake"], [33, "Green/Cyan Gradual Snake"], [34, "Green/Purple Gradual Snake"], [35, "Green/White Gradual Snake"], [36, "Blue/Yellow Gradual Snake"], [37, "Blue/Cyan Gradual Snake"], [38, "Blue/Purple Gradual Snake"], [39, "Blue/White Gradual Snake"], [40, "Yellow/Cyan Gradual Snake"], [41, "Yellow/Purple Gradual Snake"], [42, "Yellow/White Gradual Snake"], [43, "Cyan/Purple Gradual Snake"], [44, "Cyan/White Gradual Snake"], [45, "Purple/White Gradual Snake"], [46, "Red Wave"], [47, "Green Wave"], [48, "Blue Wave"], [49, "Yellow Wave"], [50, "Cyan Wave"], [51, "Purple Wave"], [52, "White Wave"], [53, "Red/Green Wave"], [54, "Red/Blue Wave"], [55, "Red/Yellow Wave"], [56, "Red/Cyan Wave"], [57, "Red/Purple Wave"], [58, "Red/White Wave"], [59, "Green/Blue Wave"], [60, "Green/Yellow Wave"], [61, "Green/Cyan Wave"], [62, "Green/Purple Wave"], [63, "Green/White Wave"], [64, "Blue/Yellow Wave"], [65, "Blue/Cyan Wave"], [66, "Blue/Purple Wave"], [67, "Blue/White Wave"], [68, "Yellow/Cyan Wave"], [69, "Yellow/Purple Wave"], [70, "Yellow/White Wave"], [71, "Cyan/Purple Wave"], [72, "Cyan/White Wave"], [73, "Purple/White Wave"], [74, "Red Stars"], [75, "Green Stars"], [76, "Blue Stars"], [77, "Yellow Stars"], [78, "Cyan Stars"], [79, "Purple Stars"], [80, "White Stars"], [81, "Red Background Stars"], [82, "Green Background Stars"], [83, "Blue Background Stars"], [84, "Yellow Background Stars"], [85, "Cyan Background Stars"], [86, "Purple Background Stars"], [87, "Red/White Background Stars"], [88, "Green/White Background Stars"], [89, "Blue/White Background Stars"], [90, "Yellow/White Background Stars"], [91, "Cyan/White Background Stars"], [92, "Purple/White Background Stars"], [93, "White/White Background Stars"], [94, "Red Breath"], [95, "Green Breath"], [96, "Blue Breath"], [97, "Yellow Breath"], [98, "Cyan Breath"], [99, "Purple Breath"], [100, "White Breath"], [101, "Red Stacking"], [102, "Green Stacking"], [103, "Blue Stacking"], [104, "Yellow Stacking"], [105, "Cyan Stacking"], [106, "Purple Stacking"], [107, "White Stacking"], [108, "Full Color Stack"], [109, "Red to Green Stack"], [110, "Green to Blue Stack"], [111, "Blue to Yellow Stack"], [112, "Yellow to Cyan Stack"], [113, "Cyan to Purple Stack"], [114, "Purple to White Stack"], [115, "Red/Blue/White Snake"], [116, "Green/Yellow/White Snake"], [117, "Red/Green/White Snake"], [118, "Red/Yellow Snake"], [119, "Red/White Snake"], [120, "Green/White Snake"], [121, "Red Comet Spin"], [122, "Green Comet Spin"], [123, "Blue Comet Spin"], [124, "Yellow Comet Spin"], [125, "Cyan Comet Spin"], [126, "Purple Comet Spin"], [127, "White Comet Spin"], [128, "Red Dot Spin"], [129, "Green Dot Spin"], [130, "Blue Dot Spin"], [131, "Yellow Dot Spin"], [132, "Cyan Dot Spin"], [133, "Purple Dot Spin"], [134, "White Dot Spin"], [135, "Red Segment Spin"], [136, "Green Segment Spin"], [137, "Blue Segment Spin"], [138, "Yellow Segment Spin"], [139, "Cyan Segment Spin"], [140, "Purple Segment Spin"], [141, "White Segment Spin"], [142, "Gradient"], [201, "Sound - Full Color Rhythm Spectrum"], [202, "Sound - Single Color Rhythm Spectrum"], [203, "Sound - Full Color Rhythm Stars"], [204, "Sound - Single Color Rhythm Stars"], [205, "Sound - Gradient Energy"], [206, "Sound - Single Color Energy"], [207, "Sound - Gradient Pulse"], [208, "Sound - Single Color Pulse"], [209, "Sound - Full Color Ejection Forward"], [210, "Sound - Single Color Ejection Forward"], [211, "Sound - Full Color Ejection Backward"], [212, "Sound - Single Color Ejection Backward"], [213, "Sound - Full Color VuMeter"], [214, "Sound - Single Color VuMeter"], [215, "Sound - Love & Peace"], [216, "Sound - Christmas"], [217, "Sound - Heartbeat"], [218, "Sound - Party"]] };
+let tab = "dmx";
+function renderFx() {
+  const q = $("search").value.toLowerCase();
+  $("tabdmx").style.background = tab === "dmx" ? "#2563eb" : "";
+  $("tabsp").style.background = tab === "sp" ? "#2563eb" : "";
+  $("fxlist").replaceChildren(...FX[tab].filter(([,n]) => n.toLowerCase().includes(q)).map(([id,n]) =>
+    el("button", {textContent: id + ". " + n, onclick: () => {
+      stop();
+      const list = selected().filter(s => s.type === tab);
+      if (!list.length) return say("Vink eerst een " + (tab === "dmx" ? "LEDDMX" : "SP611E") + "-strip aan.");
+      say(""); list.forEach(s => { delete s.state.color; send(s, "effect", id); });
+    }})));
+}
+$("tabdmx").onclick = () => { tab = "dmx"; renderFx(); };
+$("tabsp").onclick = () => { tab = "sp"; renderFx(); };
+$("search").oninput = renderFx;
+
+let timer = null, mine = store.get("effects");
+let cols = ["#ff0000", "#0000ff"];
+function renderCols() {
+  $("mycolors").replaceChildren(...cols.map((c,i) => el("input", {type:"color", value:c, oninput:e => cols[i] = e.target.value})));
+}
+$("addc").onclick = () => { if (cols.length < 6) cols.push("#00ff00"); renderCols(); };
+$("delc").onclick = () => { if (cols.length > 1) cols.pop(); renderCols(); };
+const toHex = a => "#" + a.map(v => Math.round(v).toString(16).padStart(2,"0")).join("");
+const mix = (a,b,t) => toHex(rgb(a).map((v,i) => v + (rgb(b)[i]-v)*t));
+function stop() { clearTimeout(timer); timer = null; }
+function play() {
+  stop();
+  if (!selected().length) return say("Geen strip geselecteerd.");
+  say("");
+  let t = 0, first = true;
+  const tick = () => {
+    const style = $("style").value, tempo = +$("tempo").value;
+    const period = 4000 - tempo * 35;               // ms per kleur: 4 s tot 0,5 s
+    const i = Math.floor(t / period), f = (t % period) / period;
+    const a = cols[i % cols.length], b = cols[(i+1) % cols.length];
+    let c = a, wait = 120;
+    if (style === "fade") c = mix(a, b, f);
+    if (style === "breathe") c = mix("#000000", a, Math.sin(Math.PI * f));
+    if (style === "blink") c = f < 0.5 ? a : "#000000";
+    selected().forEach(s => {
+      if (!s.ch) return;
+      delete s.state.effect;
+      // eerste keer met modus-commando's, daarna alleen de kleur
+      send(s, first ? "color" : "frame", c);
+    });
+    first = false; t += wait;
+    timer = setTimeout(tick, wait);
+  };
+  tick();
+}
+$("play").onclick = play;
+$("stop").onclick = stop;
+function renderMine() {
+  $("mine").replaceChildren(...Object.keys(mine).map(n => {
+    const row = el("div", {className:"row"});
+    row.append(
+      el("button", {className:"grow", textContent:n, onclick:() => {
+        cols = [...mine[n].cols]; $("style").value = mine[n].style; $("tempo").value = mine[n].tempo; renderCols(); play();
+      }}),
+      el("button", {textContent:"✕", onclick:() => { delete mine[n]; store.set("effects", mine); renderMine(); }}));
+    return row;
+  }));
+}
+$("fsave").onclick = () => {
+  const n = $("fname").value.trim();
+  if (!n) return say("Geef het effect een naam.");
+  mine[n] = {cols:[...cols], style:$("style").value, tempo:+$("tempo").value};
+  store.set("effects", mine); $("fname").value = ""; renderMine();
+};
+renderFx(); renderCols(); renderMine();
 renderScenes();
 </script></body></html>
