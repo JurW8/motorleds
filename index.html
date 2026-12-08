@@ -11,7 +11,7 @@ button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;
 input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
 #msg{color:#fb5;min-height:1.2em}
 </style></head><body>
-<h2>Motorleds <small>v3</small></h2>
+<h2>Motorleds <small>v4</small></h2>
 <section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
 <label class="row"><input type="checkbox" id="any"> Toon alle bluetooth-apparaten</label>
 <div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
@@ -42,9 +42,9 @@ const PROTO = {
   },
   sp: {
     power: on => [[0xa0,0x62,1,on?1:0]],
-    color: (r,g,b,p) => [[0xa0,0x63,1,0xbe],[0xa0,0x69,4,r,g,b,Math.round(p*2.55)]],
+    color: (r,g,b,p) => [[0xa0,0x6a,1,0],[0xa0,0x63,1,0xbe],[0xa0,0x69,4,r,g,b,Math.round(p*2.55)]],
     bright: p => [[0xa0,0x66,1,Math.round(p*2.55)]],
-    effect: n => [[0xa0,0x63,1,clamp(n,1,255)]],
+    effect: n => [[0xa0,0x6a,1,0],[0xa0,0x63,1,clamp(n,1,255)]],
     speed: p => [[0xa0,0x67,1,clamp(p/10,1,10)]],
   },
 };
