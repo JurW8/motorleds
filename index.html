@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Motorleds</title>
+<style>
+body{margin:0;padding:12px;background:#111;color:#eee;font:16px system-ui;max-width:520px;margin-inline:auto}
+section{background:#1d1d1f;border-radius:12px;padding:12px;margin-bottom:10px}
+button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;border-radius:8px;padding:10px}
+.row{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}
+.row>.grow{flex:1;min-width:0}
+input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
+#msg{color:#fb5;min-height:1.2em}
+</style></head><body>
+<h2>Motorleds</h2>
+<section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
+<div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
+<section><div class="row"><button class="grow" id="on">Aan</button><button class="grow" id="off">Uit</button></div>
+<label>Kleur<input type="color" id="color" value="#ff0000"></label>
+<label>Helderheid<input type="range" id="bright" min="1" max="100" value="60"></label></section>
+<section><div class="row">Effect nr. <input type="text" inputmode="numeric" id="effect" value="1" size="4"><button id="prev">‹</button><button id="next">›</button><button id="go">Start</button></div>
+<label>Snelheid<input type="range" id="speed" min="1" max="100" value="50"></label>
+<small>LEDDMX: 1–210. SP611E: nummers uit BanlanX. Hetzelfde nummer is niet hetzelfde effect.</small></section>
+<section><div class="row"><input type="text" id="sname" class="grow" placeholder="Naam van scène"><button id="save">Opslaan</button></div><div id="scenes"></div></section>
+<script>
+"use strict";
+const SVC = 0xffe0, CHR = 0xffe1;
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, Math.round(v) || a));
+const lf = (...m) => [0x7b, ...m, 0xbf];
+const PROTO = {
+  dmx: {
+    power: on => [lf(0x00,0x04,on?1:0,0x00,0x00,0xff,0x00)],
+    color: (r,g,b) => [lf(0xff,0x07,r,g,b,0x00,0xff)],
+    bright: p => [lf(0xff,0x01,Math.floor(p*32/100),p,0x00,0xff,0xff)],
+    effect: n => [lf(0xff,0x03,clamp(n,1,210),0xff,0xff,0xff,0xff)],
+    speed: p => [lf(0xff,0x02,p,0xff,0x00,0xff,0xff)],
+  },
+  sp: {
+    power: on => [[0xa0,0x62,1,on?1:0]],
+    color: (r,g,b,p) => [[0xa0,0x63,1,0xbe],[0xa0,0x69,4,r,g,b,Math.round(p*2.55)]],
+    bright: p => [[0xa0,0x66,1,Math.round(p*2.55)]],
+    effect: n => [[0xa0,0x63,1,clamp(n,1,255)]],
+    speed: p => [[0xa0,0x67,1,clamp(p/10,1,10)]],
+  },
+};
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } },
+  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch { say("Opslaan lukt niet in deze browser."); } },
+};
+const strips = [];
+let scenes = store.get("scenes");
+const say = t => $("msg").textContent = t;
+const rgb = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
+const ORDERS = ["rgb","grb","brg","rbg","gbr","bgr"];
+
+function frames(s, key, v) {
+  const p = PROTO[s.type];
+  if (key !== "color") return p[key](v);
+  const c = rgb(v), m = {r:c[0], g:c[1], b:c[2]};
+  return p.color(...[...s.order].map(x => m[x]), s.state.bright ?? +$("bright").value);
+}
+// per strip een wachtrij; bij schuiven telt alleen de laatste waarde
+function send(s, key, v) {
+  s.state[key] = v;
+  s.pending.delete(key); s.pending.set(key, v);
+  if (s.busy) return;
+  s.busy = true;
+  (async () => {
+    while (s.pending.size) {
+      const [k, val] = s.pending.entries().next().value; s.pending.delete(k);
+      try {
+        if (!s.ch) throw new Error("niet verbonden");
+        for (const f of frames(s, k, val)) {
+          const d = Uint8Array.from(f);
+          if (s.ch.writeValueWithoutResponse) await s.ch.writeValueWithoutResponse(d); else await s.ch.writeValue(d);
+          await new Promise(r => setTimeout(r, 40));
+        }
+      } catch (e) { say(s.name + ": " + e.message); }
+    }
+    s.busy = false;
+  })();
+}
+const selected = () => strips.filter(s => s.on);
+function apply(key, v) {
+  if (!selected().length) return say("Geen strip geselecteerd.");
+  say(""); selected().forEach(s => send(s, key, v));
+}
+
+async function link(s) {
+  const server = await s.dev.gatt.connect();
+  s.ch = await (await server.getPrimaryService(SVC)).getCharacteristic(CHR);
+}
+$("add").onclick = async () => {
+  if (!navigator.bluetooth) return say("Geen Web Bluetooth. Open deze pagina in Bluefy (iPhone) of Chrome.");
+  try {
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{namePrefix:"LEDDMX"},{namePrefix:"SP6"}], optionalServices: [SVC] });
+    let s = strips.find(x => x.dev.id === dev.id);
+    if (!s) {
+      const name = dev.name || "strip", saved = store.get("strips")[dev.id] || {};
+      s = { dev, name, label: saved.label || name, order: saved.order || "rgb", type: name.startsWith("LEDDMX") ? "dmx" : "sp", on: true, state: {}, pending: new Map() };
+      await link(s); strips.push(s);
+      dev.addEventListener("gattserverdisconnected", () => { s.ch = null; render(); });
+    } else await link(s);
+    say(""); render();
+  } catch (e) { say("Verbinden mislukt: " + e.message); }
+};
+function remember(s) { const all = store.get("strips"); all[s.dev.id] = {label:s.label, order:s.order}; store.set("strips", all); }
+const el = (tag, props) => Object.assign(document.createElement(tag), props);
+function render() {
+  $("strips").replaceChildren(...strips.map(s => {
+    const row = el("div", {className:"row"});
+    const box = el("input", {type:"checkbox", checked:s.on, onchange:e => s.on = e.target.checked});
+    const name = el("button", {className:"grow", textContent: s.label + (s.ch ? "" : " (los, tik om te herstellen)")});
+    name.onclick = async () => {
+      if (!s.ch) { try { await link(s); say(""); } catch (e) { say(e.message); } }
+      else { const n = prompt("Naam van deze strip", s.label); if (n) { s.label = n; remember(s); } }
+      render();
+    };
+    const order = el("select", {title:"Kleurvolgorde", onchange:e => { s.order = e.target.value; remember(s); send(s,"color",$("color").value); }});
+    order.append(...ORDERS.map(o => el("option", {value:o, textContent:o.toUpperCase(), selected:o===s.order})));
+    row.append(box, name, order);
+    return row;
+  }));
+}
+function renderScenes() {
+  $("scenes").replaceChildren(...Object.keys(scenes).map(n => {
+    const row = el("div", {className:"row"});
+    row.append(
+      el("button", {className:"grow", textContent:n, onclick:() => {
+        let hit = 0;
+        strips.forEach(s => {
+          const st = scenes[n][s.dev.id]; if (!st) return; hit++;
+          // helderheid eerst, daarna effect of kleur
+          s.state = {};
+          ["power","bright","effect","speed","color"].forEach(k => { if (k in st) send(s, k, st[k]); });
+        });
+        say(hit ? "" : "Deze scène hoort niet bij de verbonden strips.");
+      }}),
+      el("button", {textContent:"✕", onclick:() => { delete scenes[n]; store.set("scenes", scenes); renderScenes(); }}));
+    return row;
+  }));
+}
+$("save").onclick = () => {
+  const n = $("sname").value.trim(), list = selected().filter(s => Object.keys(s.state).length);
+  if (!n || !list.length) return say("Geef een naam en stel eerst iets in.");
+  scenes[n] = Object.fromEntries(list.map(s => [s.dev.id, {...s.state}]));
+  store.set("scenes", scenes); $("sname").value = ""; renderScenes(); say("Opgeslagen.");
+};
+// kleur en effect sluiten elkaar uit: de laatste keuze telt
+const solid = () => { selected().forEach(s => delete s.state.effect); apply("color", $("color").value); };
+const effect = () => { selected().forEach(s => delete s.state.color); apply("effect", clamp(+$("effect").value,1,255)); };
+$("all").onclick = () => { strips.forEach(s => s.on = true); render(); };
+$("on").onclick = () => apply("power", true);
+$("off").onclick = () => apply("power", false);
+$("color").oninput = solid;
+$("bright").oninput = e => apply("bright", +e.target.value);
+$("speed").oninput = e => apply("speed", +e.target.value);
+$("go").onclick = effect;
+$("prev").onclick = () => { $("effect").value = clamp(+$("effect").value-1,1,255); effect(); };
+$("next").onclick = () => { $("effect").value = clamp(+$("effect").value+1,1,255); effect(); };
+renderScenes();
+</script></body></html>
