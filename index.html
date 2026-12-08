@@ -11,8 +11,9 @@ button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;
 input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
 #msg{color:#fb5;min-height:1.2em}
 </style></head><body>
-<h2>Motorleds</h2>
+<h2>Motorleds <small>v2</small></h2>
 <section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
+<label class="row"><input type="checkbox" id="any"> Toon alle bluetooth-apparaten</label>
 <div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
 <section><div class="row"><button class="grow" id="on">Aan</button><button class="grow" id="off">Uit</button></div>
 <label>Kleur<input type="color" id="color" value="#ff0000"></label>
@@ -23,7 +24,9 @@ input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;b
 <section><div class="row"><input type="text" id="sname" class="grow" placeholder="Naam van scène"><button id="save">Opslaan</button></div><div id="scenes"></div></section>
 <script>
 "use strict";
-const SVC = 0xffe0, CHR = 0xffe1;
+const SVC = "0000ffe0-0000-1000-8000-00805f9b34fb", CHR = "0000ffe1-0000-1000-8000-00805f9b34fb";
+let step = "";
+const why = e => (e && e.message) || String(e || "geen foutmelding");
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, Math.round(v) || a));
 const lf = (...m) => [0x7b, ...m, 0xbf];
@@ -87,13 +90,19 @@ function apply(key, v) {
 }
 
 async function link(s) {
+  step = "verbinden";
   const server = await s.dev.gatt.connect();
-  s.ch = await (await server.getPrimaryService(SVC)).getCharacteristic(CHR);
+  step = "service zoeken";
+  const service = await server.getPrimaryService(SVC);
+  step = "kanaal zoeken";
+  s.ch = await service.getCharacteristic(CHR);
 }
 $("add").onclick = async () => {
   if (!navigator.bluetooth) return say("Geen Web Bluetooth. Open deze pagina in Bluefy (iPhone) of Chrome.");
   try {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{namePrefix:"LEDDMX"},{namePrefix:"SP6"}], optionalServices: [SVC] });
+    step = "apparaat kiezen";
+    const pick = $("any").checked ? { acceptAllDevices: true } : { filters: [{namePrefix:"LEDDMX"},{namePrefix:"SP6"}] };
+    const dev = await navigator.bluetooth.requestDevice({ ...pick, optionalServices: [SVC] });
     let s = strips.find(x => x.dev.id === dev.id);
     if (!s) {
       const name = dev.name || "strip", saved = store.get("strips")[dev.id] || {};
@@ -102,7 +111,7 @@ $("add").onclick = async () => {
       dev.addEventListener("gattserverdisconnected", () => { s.ch = null; render(); });
     } else await link(s);
     say(""); render();
-  } catch (e) { say("Verbinden mislukt: " + e.message); }
+  } catch (e) { say("Mislukt bij " + step + ": " + why(e)); console.error(e); }
 };
 function remember(s) { const all = store.get("strips"); all[s.dev.id] = {label:s.label, order:s.order}; store.set("strips", all); }
 const el = (tag, props) => Object.assign(document.createElement(tag), props);
