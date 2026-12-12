@@ -13,7 +13,7 @@ button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;
 input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
 #msg{color:#fb5;min-height:1.2em}
 </style></head><body>
-<h2>Motorleds <small>v10</small></h2>
+<h2>Motorleds <small>v11</small></h2>
 <section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
 <label class="row"><input type="checkbox" id="any"> Toon alle bluetooth-apparaten</label>
 <div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
@@ -312,13 +312,22 @@ $("fsave").onclick = () => {
   store.set("effects", mine); $("fname").value = ""; renderMine();
 };
 const RED = "#ff0000", BLK = "#000000";
+// SP611E: ingebouwde effecten per kleur (rood, groen, blauw, geel, cyaan, paars, wit)
+const GROUPS = {comet:11, meteor:18, breath:94, spin:121};
+const PAL = [[255,0,0],[0,255,0],[0,0,255],[255,255,0],[0,255,255],[255,0,255],[255,255,255]];
+function nativeId(s, fx, want) {
+  const m = {r:want[0], g:want[1], b:want[2]};
+  const sent = [...s.order].map(x => m[x]);          // wat de controller moet "denken" te sturen
+  const i = PAL.findIndex(c => c.every((v,k) => v === sent[k]));
+  return GROUPS[fx] + (i < 0 ? 0 : i);
+}
 const PRESETS = [
-  {n:"Knight Rider (rood)", dmx:{chase:{cols:[RED,BLK], mode:0, dir:0}}, sp:{effect:11}},
-  {n:"Knight Rider, rode meteoor", dmx:{chase:{cols:[RED,BLK,BLK], mode:0, dir:1}}, sp:{effect:18}},
+  {n:"Knight Rider (rood)", dmx:{chase:{cols:[RED,BLK], mode:0, dir:0}}, sp:{fx:"comet", rgb:[255,0,0]}},
+  {n:"Knight Rider, rode meteoor", dmx:{chase:{cols:[RED,BLK,BLK], mode:0, dir:1}}, sp:{fx:"meteor", rgb:[255,0,0]}},
   {n:"Politie (rood/blauw)", own:{cols:[RED,"#0000ff"], style:"blink", tempo:85}},
   {n:"Noodlicht (oranje)", own:{cols:["#ff7a00"], style:"blink", tempo:70}},
   {n:"Vuur", own:{cols:["#ff2000","#ff8000","#ff0000"], style:"fade", tempo:75}, sp:{effect:5}},
-  {n:"Rood ademen", own:{cols:[RED], style:"breathe", tempo:40}, sp:{effect:94}},
+  {n:"Rood ademen", own:{cols:[RED], style:"breathe", tempo:40}, sp:{fx:"breath", rgb:[255,0,0]}},
   {n:"Regenboog", dmx:{effect:1}, sp:{effect:1}},
   {n:"Oceaan", own:{cols:["#0000ff","#00ffff","#0040ff"], style:"fade", tempo:30}},
 ];
@@ -330,7 +339,8 @@ function applyPreset(pr) {
   const rest = [];
   list.forEach(s => {
     const d = pr[s.type];
-    if (d && d.effect) send(s, "effect", d.effect);
+    if (d && d.fx) send(s, "effect", nativeId(s, d.fx, d.rgb));
+    else if (d && d.effect) send(s, "effect", d.effect);
     else if (d && d.chase) send(s, "chase", d.chase);
     else rest.push(s);
   });
