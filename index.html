@@ -13,7 +13,7 @@ button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;
 input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
 #msg{color:#fb5;min-height:1.2em}
 </style></head><body>
-<h2>Motorleds <small>v6</small></h2>
+<h2>Motorleds <small>v7</small></h2>
 <section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
 <label class="row"><input type="checkbox" id="any"> Toon alle bluetooth-apparaten</label>
 <div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
@@ -100,7 +100,9 @@ function send(s, key, v) {
         if (!s.ch) throw new Error("niet verbonden");
         for (const f of frames(s, k, val)) {
           const d = Uint8Array.from(f);
-          if (s.ch.writeValueWithoutResponse) await s.ch.writeValueWithoutResponse(d); else await s.ch.writeValue(d);
+          const c = s.ch;
+          if (c.properties && c.properties.write) await (c.writeValueWithResponse || c.writeValue).call(c, d);
+          else if (c.writeValueWithoutResponse) await c.writeValueWithoutResponse(d); else await c.writeValue(d);
           await new Promise(r => setTimeout(r, 40));
         }
       } catch (e) { say(s.name + ": " + e.message); }
@@ -187,7 +189,14 @@ $("save").onclick = () => {
   store.set("scenes", scenes); $("sname").value = ""; renderScenes(); say("Opgeslagen.");
 };
 // kleur en effect sluiten elkaar uit: de laatste keuze telt
-const solid = () => { stop(); selected().forEach(s => delete s.state.effect); apply("color", $("color").value); };
+let rt = [];
+const solid = () => {
+  stop(); rt.forEach(clearTimeout);
+  selected().forEach(s => delete s.state.effect);
+  apply("color", $("color").value);
+  // nogmaals sturen: tijdens een effect gaat er weleens een commando verloren
+  rt = [250, 700].map(d => setTimeout(() => selected().forEach(s => send(s, "color", $("color").value)), d));
+};
 $("all").onclick = () => { strips.forEach(s => s.on = true); render(); };
 $("on").onclick = () => apply("power", true);
 $("off").onclick = () => { stop(); apply("power", false); };
