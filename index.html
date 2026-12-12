@@ -13,7 +13,7 @@ button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;
 input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
 #msg{color:#fb5;min-height:1.2em}
 </style></head><body>
-<h2>Motorleds <small>v7</small></h2>
+<h2>Motorleds <small>v8</small></h2>
 <section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
 <label class="row"><input type="checkbox" id="any"> Toon alle bluetooth-apparaten</label>
 <div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
@@ -27,6 +27,7 @@ input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;b
 <input type="text" id="search" placeholder="Zoek: meteor, rainbow, fire…" style="width:100%;box-sizing:border-box">
 <div id="fxlist"></div>
 <label>Snelheid<input type="range" id="speed" min="1" max="100" value="50"></label></section>
+<section><h3>Voorgeprogrammeerd</h3><div id="presets"></div><small>Werkt op de aangevinkte strips. Knight Rider: op de LEDDMX een rode stip die loopt, op de SP611E een rode komeet. Heen-en-weer kan geen van beide echt.</small></section>
 <section><h3>Eigen effect</h3>
 <div class="row" id="mycolors"></div>
 <div class="row"><button id="addc" class="grow">+ kleur</button><button id="delc" class="grow">− kleur</button></div>
@@ -155,7 +156,16 @@ function render() {
     const order = el("select", {title:"Kleurvolgorde", onchange:e => { s.order = e.target.value; remember(s); send(s,"color",$("color").value); }});
     order.append(...ORDERS.map(o => el("option", {value:o, textContent:o.toUpperCase(), selected:o===s.order})));
     row.append(box, name, order);
-    return row;
+    const sl = (label, key, def) => {
+      const inp = el("input", {type:"range", min:1, max:100, value:s.state[key] ?? def, oninput:e => send(s, key, +e.target.value)});
+      const lab = el("label", {className:"grow", textContent:label});
+      lab.append(inp);
+      return lab;
+    };
+    const box2 = el("div", {className:"row"});
+    box2.append(sl("Helderheid", "bright", 60), sl("Snelheid", "speed", 50));
+    const wrap = el("div"); wrap.append(row, box2); wrap.style.cssText = "border-bottom:1px solid #333;padding-bottom:6px";
+    return wrap;
   }));
 }
 function renderScenes() {
@@ -238,9 +248,10 @@ $("delc").onclick = () => { if (cols.length > 1) cols.pop(); renderCols(); };
 const toHex = a => "#" + a.map(v => Math.round(v).toString(16).padStart(2,"0")).join("");
 const mix = (a,b,t) => toHex(rgb(a).map((v,i) => v + (rgb(b)[i]-v)*t));
 function stop() { clearTimeout(timer); timer = null; }
-function play() {
+function play(list) {
   stop();
-  if (!selected().length) return say("Geen strip geselecteerd.");
+  const targets = list || selected();
+  if (!targets.length) return say("Geen strip geselecteerd.");
   say("");
   let t = 0, first = true;
   const tick = () => {
@@ -252,7 +263,7 @@ function play() {
     if (style === "fade") c = mix(a, b, f);
     if (style === "breathe") c = mix("#000000", a, Math.sin(Math.PI * f));
     if (style === "blink") c = f < 0.5 ? a : "#000000";
-    selected().forEach(s => {
+    targets.forEach(s => {
       if (!s.ch) return;
       delete s.state.effect;
       // eerste keer met modus-commando's, daarna alleen de kleur
@@ -263,7 +274,7 @@ function play() {
   };
   tick();
 }
-$("play").onclick = play;
+$("play").onclick = () => play();
 $("chase").onclick = () => {
   stop();
   const list = selected().filter(s => s.type === "dmx");
@@ -288,6 +299,35 @@ $("fsave").onclick = () => {
   mine[n] = {cols:[...cols], style:$("style").value, tempo:+$("tempo").value};
   store.set("effects", mine); $("fname").value = ""; renderMine();
 };
+const RED = "#ff0000", BLK = "#000000";
+const PRESETS = [
+  {n:"Knight Rider (rood)", dmx:{chase:{cols:[RED,BLK], mode:0, dir:0}}, sp:{effect:11}},
+  {n:"Knight Rider, rode meteoor", dmx:{chase:{cols:[RED,BLK,BLK], mode:0, dir:1}}, sp:{effect:18}},
+  {n:"Politie (rood/blauw)", own:{cols:[RED,"#0000ff"], style:"blink", tempo:85}},
+  {n:"Noodlicht (oranje)", own:{cols:["#ff7a00"], style:"blink", tempo:70}},
+  {n:"Vuur", own:{cols:["#ff2000","#ff8000","#ff0000"], style:"fade", tempo:75}, sp:{effect:5}},
+  {n:"Rood ademen", own:{cols:[RED], style:"breathe", tempo:40}, sp:{effect:94}},
+  {n:"Regenboog", dmx:{effect:1}, sp:{effect:1}},
+  {n:"Oceaan", own:{cols:["#0000ff","#00ffff","#0040ff"], style:"fade", tempo:30}},
+];
+function applyPreset(pr) {
+  stop();
+  const list = selected();
+  if (!list.length) return say("Geen strip geselecteerd.");
+  say("");
+  const rest = [];
+  list.forEach(s => {
+    const d = pr[s.type];
+    if (d && d.effect) send(s, "effect", d.effect);
+    else if (d && d.chase) send(s, "chase", d.chase);
+    else rest.push(s);
+  });
+  if (pr.own && rest.length) {
+    cols = [...pr.own.cols]; $("style").value = pr.own.style; $("tempo").value = pr.own.tempo; renderCols();
+    play(rest);
+  } else if (rest.length) say("Dit effect heeft geen versie voor " + rest.map(s => s.label).join(", ") + ".");
+}
+$("presets").replaceChildren(...PRESETS.map(pr => el("button", {textContent:pr.n, onclick:() => applyPreset(pr), style:"display:block;width:100%;text-align:left;margin:4px 0"})));
 renderFx(); renderCols(); renderMine();
 renderScenes();
 </script></body></html>
