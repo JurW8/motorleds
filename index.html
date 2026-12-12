@@ -13,7 +13,7 @@ button,select,input[type=text]{font:inherit;color:#eee;background:#333;border:0;
 input[type=range]{width:100%}input[type=color]{width:100%;height:56px;border:0;background:none}
 #msg{color:#fb5;min-height:1.2em}
 </style></head><body>
-<h2>Motorleds <small>v9</small></h2>
+<h2>Motorleds <small>v10</small></h2>
 <section><button id="add" style="width:100%;background:#2563eb">+ Strip verbinden</button>
 <label class="row"><input type="checkbox" id="any"> Toon alle bluetooth-apparaten</label>
 <div id="strips"></div><div class="row"><button id="all" class="grow">Alles selecteren</button></div><div id="msg"></div></section>
@@ -64,6 +64,7 @@ const PROTO = {
     bright: p => [[0xa0,0x66,1,Math.round(p*2.55)]],
     effect: n => [[0xa0,0x6a,1,0],[0xa0,0x63,1,clamp(n,1,255)]],
     speed: p => [[0xa0,0x67,1,clamp(p/10,1,10)]],
+    chip: i => [[0xa0,0x64,1,i]],
   },
 };
 const store = {
@@ -90,7 +91,7 @@ function frames(s, key, v) {
 // per strip een wachtrij; bij schuiven telt alleen de laatste waarde
 function send(s, key, v) {
   if (["color","effect","chase"].includes(key)) ["color","effect","chase"].forEach(k => delete s.state[k]);
-  if (key !== "frame") s.state[key] = v;
+  if (key !== "frame" && key !== "chip") s.state[key] = v;
   s.pending.delete(key); s.pending.set(key, v);
   if (s.busy) return;
   s.busy = true;
@@ -167,6 +168,14 @@ function render() {
     };
     const box2 = el("div", {className:"row"});
     box2.append(sl("Helderheid", "bright", 60), sl("Snelheid", "speed", 50));
+    if (s.type === "sp") {
+      const fix = el("button", {className:"grow", textContent:"Kleurvolgorde " + s.order.toUpperCase() + " in controller opslaan", onclick:() => {
+        if (s.order === "rgb") return say("Kies eerst de juiste volgorde (bijv. GRB) in het menuutje.");
+        const i = ["rgb","rbg","grb","gbr","brg","bgr"].indexOf(s.order);
+        send(s, "chip", i); s.order = "rgb"; remember(s); say("Opgeslagen in de SP611E. Tik nu op Vaste kleur om te testen."); render();
+      }});
+      box2.append(fix);
+    }
     const wrap = el("div"); wrap.append(row, box2); wrap.style.cssText = "border-bottom:1px solid #333;padding-bottom:6px";
     return wrap;
   }));
